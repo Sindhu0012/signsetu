@@ -2,3 +2,4 @@ data/
 models/
 __pycache__/
 *.npy
+build_log.txt
