@@ -11,7 +11,10 @@ PARTS = {"Adjectives": 8, "Animals": 2, "Clothes": 2, "Colours": 2, "Days_and_Ti
          "People": 5, "Places": 4, "Pronouns": 2, "Seasons": 1, "Society": 3}
 ZIPS = [f"{c}_{i}of{n}.zip" for c, n in PARTS.items() for i in range(1, n + 1)]
 
-limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
+shard = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+nshards = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+my_zips = ZIPS[shard::nshards]
+
 df = pd.read_csv("data/include50_list.csv")
 wanted = set(df["video_path"])
 os.makedirs("data/keypoints", exist_ok=True)
@@ -20,14 +23,15 @@ def out_name(path):
     return "data/keypoints/" + path.replace("/", "__").replace(" ", "_").rsplit(".", 1)[0] + ".npy"
 
 done = 0
-for zname in ZIPS:
+for zname in my_zips:
     try:
         with RemoteZip(BASE.format(zname), headers=HEADERS) as z:
             todo = [n for n in z.namelist() if n in wanted and not os.path.exists(out_name(n))]
             if not todo:
                 continue
-            print(f"{zname}: {len(todo)} videos to process", flush=True)
+            print(f"[shard {shard}] {zname}: {len(todo)} videos to process", flush=True)
             for n in todo:
+                data = None
                 for attempt in range(3):
                     try:
                         data = z.read(n)
@@ -35,7 +39,7 @@ for zname in ZIPS:
                     except Exception as e:
                         print("  retry", n, e, flush=True)
                         time.sleep(3)
-                else:
+                if data is None:
                     print("  SKIPPED", n, flush=True)
                     continue
                 with tempfile.NamedTemporaryFile(suffix=".MOV", delete=False) as tmp:
@@ -43,14 +47,12 @@ for zname in ZIPS:
                     tmp_path = tmp.name
                 arr = video_to_keypoints(tmp_path)
                 os.remove(tmp_path)
-                np.save(out_name(n), arr)
+                tmp_out = out_name(n)[:-4] + ".tmp.npy"
+                np.save(tmp_out, arr)
+                os.replace(tmp_out, out_name(n))
                 done += 1
                 print(f"  saved {n}  hand frames: {(np.abs(arr).sum(axis=1) > 0).sum()}/30", flush=True)
-                if limit and done >= limit:
-                    raise SystemExit(f"Test run done ({done} videos).")
-    except SystemExit:
-        raise
     except Exception as e:
-        print(f"Problem with {zname}: {e} (rerun the script to continue)", flush=True)
+        print(f"Problem with {zname}: {e} (rerun to continue)", flush=True)
 
-print("ALL DONE. Total .npy files:", len(os.listdir("data/keypoints")))
+print(f"[shard {shard}] FINISHED. New videos this run: {done}", flush=True)
